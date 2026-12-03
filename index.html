@@ -236,7 +236,12 @@ const SVC = "7a6b0001-5c3e-4a8e-9b1f-1c2d3e4f5a60";
 const RX  = "7a6b0002-5c3e-4a8e-9b1f-1c2d3e4f5a60";
 const TX  = "7a6b0003-5c3e-4a8e-9b1f-1c2d3e4f5a60";
 const C = { STATUS: 1, GET_CFG: 2, SET_CFG: 3, BITMAP: 4, JJY: 5, SHOW: 6, DEL_BM: 7,
-            SYNC_NOW: 10, SET_TIME: 11, WIFI_GET: 12, WIFI_SET: 13, WIFI_SCAN: 14 };
+            SYNC_NOW: 10, SET_TIME: 11, WIFI_GET: 12, WIFI_SET: 13, WIFI_SCAN: 14, PROGRESS: 0x14 };
+
+// 告訴 Pico 接下來是整批的第 step/steps 段 (OLED 顯示傳送進度; 舊韌體回錯誤就忽略)
+async function progress(step, steps) {
+  try { await request(C.PROGRESS, { step, steps }, 3000); } catch (e) { }
+}
 const REPLY = 0x80, ERR = 0xFF;
 const CHUNK = 16;                       // 每包資料 16 bytes (封包 20 bytes, 任何 MTU 都能送)
 
@@ -714,8 +719,9 @@ async function uploadPage() {
   const s = getSrc();
   log(`上傳點陣圖 slot ${slot} (橫向 + 直向)…`);
   try {
-    await sendBitmap(slot, s, false);
-    await sendBitmap(slot, s, true);
+    await progress(1, 3); await sendBitmap(slot, s, false);
+    await progress(2, 3); await sendBitmap(slot, s, true);
+    await progress(3, 3);
     const name = ($("edName").value.trim() || `手機 ${slot}`).slice(0, 40);
     const secs = Math.max(1, Math.min(3600, num("edSecs", 5)));
     let p = cfg.pages.find(x => x.type === "custom" && x.slot === slot);
@@ -748,7 +754,12 @@ for (const b of document.querySelectorAll("#rotSeg button")) b.onclick = async (
   try {
     if (r === 90 || r === 270) {                         // 直向: 手機建立的文字頁補上直向圖
       if (!cfg) await loadCfg();
-      for (const [p] of myPages()) if (p.src) { log(`產生直向圖：${p.name}`); await sendBitmap(p.slot, p.src, true); }
+      const todo = myPages().filter(([p]) => p.src), n = todo.length + 1;
+      for (let k = 0; k < todo.length; k++) {
+        const p = todo[k][0];
+        log(`產生直向圖：${p.name}`); await progress(k + 1, n); await sendBitmap(p.slot, p.src, true);
+      }
+      if (todo.length) await progress(n, n);
     }
     await request(C.SET_CFG, { rotation: r }, 8000);     // 只送這一項, 其他設定不變
     if (cfg) cfg.rotation = r;
